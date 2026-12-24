@@ -587,6 +587,46 @@ function hideLockLayer(){lockEl.hidden=true;lockEl.innerHTML='';document.body.cl
 const CODEFIELD='class="codefield" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"';
 function cover(on){coverEl.hidden=!on}
 
+/* ---------- своя иконка прямо на телефоне (без выкладки картинки) ----------
+   Картинка не сохраняется и никуда не уходит: читается из выбранного файла, уменьшается на устройстве до 180×180 (canvas),
+   результат ставится в link apple-touch-icon этой страницы — iPhone возьмёт его при «На экран „Домой“». После перезагрузки всё как было. */
+const isStandalone=()=>!!(navigator.standalone||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches));
+const iconBtnHtml=()=>isStandalone()?'':'<button class="ghost" id="lkicon" style="width:100%;margin-top:8px">Своя иконка</button>';
+function bindIconBtn(back){const b=$('#lkicon');if(b)b.onclick=()=>showIcon(back)}
+function makeIcon(img){
+  const S=180,c=document.createElement('canvas');c.width=S;c.height=S;
+  const x=c.getContext('2d');
+  x.fillStyle='#ffffff';x.fillRect(0,0,S,S);                          // без прозрачности
+  const w=img.naturalWidth||img.width,h=img.naturalHeight||img.height,side=Math.min(w,h);
+  x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';
+  x.drawImage(img,(w-side)/2,(h-side)/2,side,side,0,0,S,S);            // по центру, квадратом
+  return c.toDataURL('image/png');
+}
+function applyIcon(dataUrl){
+  document.querySelectorAll('link[rel~="icon"],link[rel="apple-touch-icon"],link[rel="apple-touch-icon-precomposed"],link[rel="manifest"]').forEach(l=>l.remove());
+  const l=document.createElement('link');l.rel='apple-touch-icon';l.setAttribute('sizes','180x180');l.href=dataUrl;document.head.appendChild(l);
+}
+function showIcon(back){
+  showLockLayer('<div class="lkh">Карман</div><h1>Своя иконка</h1><p class="small muted">Картинка остаётся на этом телефоне: она никуда не отправляется и не запоминается.</p>'
+    +'<label class="ghostlbl" for="icfile">Выбрать картинку</label><input type="file" id="icfile" accept="image/*" hidden>'
+    +'<div id="icmsg" class="lkmsg"></div><div id="icprev" style="text-align:center"></div>'
+    +'<button class="ghost" id="icback" style="width:100%;margin-top:12px">Назад</button>');
+  $('#icback').onclick=()=>back&&back();
+  $('#icfile').onchange=ev=>{
+    const f=ev.target.files&&ev.target.files[0],m=$('#icmsg');if(!f)return;
+    if(!/^image\//.test(f.type)||f.size>25*1024*1024){m.className='lkmsg bad';m.textContent='Это не картинка или файл слишком большой.';return}
+    const u=URL.createObjectURL(f),img=new Image();
+    img.onload=()=>{
+      try{
+        const d=makeIcon(img);URL.revokeObjectURL(u);applyIcon(d);
+        $('#icprev').innerHTML='<img alt="Просмотр иконки" width="90" height="90" style="border-radius:20px;border:1px solid var(--line)">';$('#icprev img').src=d;
+        m.className='lkmsg good';m.textContent='Теперь: Поделиться → На экран «Домой». Страницу не обновляйте.';
+      }catch(e){URL.revokeObjectURL(u);m.className='lkmsg bad';m.textContent='Не получилось обработать картинку.'}
+    };
+    img.onerror=()=>{URL.revokeObjectURL(u);m.className='lkmsg bad';m.textContent='Картинка не открылась.'};
+    img.src=u;
+  };
+}
 function showSetup(){
   showLockLayer('<div class="lkh">Карман</div><h1>Придумайте запасной код</h1>'
     +'<div class="banner err"><b>Без Face ID и без этого кода данные не открыть никому.</b><div class="small">Ни вам, ни мне, ни разработчику. Забудете код и потеряете Face ID — данные пропадут. Запишите код в надёжное место. Код нигде не хранится.</div></div>'
@@ -594,8 +634,8 @@ function showSetup(){
     +'<div class="field"><label>Код ещё раз</label><input type="text" id="c2" name="k2" '+CODEFIELD+'></div>'
     +'<div id="lkmsg" class="lkmsg bad"></div>'
     +'<button class="primary big" id="lkgo">Создать код</button>'
-    +'<button class="ghost" id="lkcheck" style="width:100%;margin-top:12px">Проверка телефона</button>');
-  $('#lkgo').onclick=doSetup;$('#lkcheck').onclick=()=>showCheck(showSetup);
+    +'<button class="ghost" id="lkcheck" style="width:100%;margin-top:12px">Проверка телефона</button>'+iconBtnHtml());
+  $('#lkgo').onclick=doSetup;$('#lkcheck').onclick=()=>showCheck(showSetup);bindIconBtn(showSetup);
   $('#c2').onkeydown=e=>{if(e.key==='Enter')doSetup()};
 }
 async function doSetup(){
@@ -642,8 +682,8 @@ function showLock(note){
     +'<div class="field"><label>Запасной код</label><input type="text" id="c1" name="k1" '+CODEFIELD+'></div>'
     +'<div id="lkmsg" class="lkmsg'+(note?' bad':'')+'">'+esc(note||'')+'</div>'
     +'<button class="primary big" id="lkgo">Открыть</button>'
-    +'<button class="ghost" id="lkcheck" style="width:100%;margin-top:12px">Проверка телефона</button>');
-  $('#lkgo').onclick=doUnlock;$('#lkcheck').onclick=()=>showCheck(()=>showLock());
+    +'<button class="ghost" id="lkcheck" style="width:100%;margin-top:12px">Проверка телефона</button>'+iconBtnHtml());
+  $('#lkgo').onclick=doUnlock;$('#lkcheck').onclick=()=>showCheck(()=>showLock());bindIconBtn(()=>showLock());
   $('#c1').onkeydown=e=>{if(e.key==='Enter')doUnlock()};
   if(face)$('#lkface').onclick=()=>doFace(false);
   tickPause();

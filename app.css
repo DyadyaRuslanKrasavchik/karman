@@ -158,3 +158,4 @@ body.locked #view,body.locked #fab,body.locked #nav,body.locked #sheet{display:n
 #lock .yn small{font-size:.7rem}
 #lock .big-verdict{margin:8px 0;padding:10px;font-size:1.05rem}
 #ckface h2{margin:10px 0 2px;font-size:.95rem}
+.ghostlbl{display:block;text-align:center;border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-height:48px;cursor:pointer;margin:8px 0}
