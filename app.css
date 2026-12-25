@@ -66,7 +66,7 @@ body.noFab .fab{display:none}
 /* окно «+» */
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20;display:flex;align-items:flex-end;justify-content:center}
 .sheet[hidden]{display:none}
-.sheet .sc{background:var(--bg);width:100%;max-width:520px;max-height:100%;overflow-y:auto;border-radius:22px 22px 0 0;padding:14px 14px calc(14px + var(--safe-b));border:1px solid var(--line)}
+.sheet .sc{background:var(--bg);width:100%;max-width:520px;max-height:100%;overflow-x:hidden;overflow-y:auto;overscroll-behavior:none;touch-action:pan-y;border-radius:22px 22px 0 0;padding:14px 14px calc(14px + var(--safe-b));border:1px solid var(--line)}
 .sheet.full .sc{height:100%;border-radius:0}
 .sh-top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 .sh-top .x{width:48px;padding:0;font-size:1.3rem}
@@ -75,10 +75,13 @@ body.noFab .fab{display:none}
 .seg button.on{background:var(--accent);color:#06241a;font-weight:700}
 .amt{text-align:center;font-size:2.6rem;font-weight:700;padding:8px 0 4px;font-variant-numeric:tabular-nums;min-height:70px}
 .amt.zero{color:var(--muted)}
-.opts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 8px}
+.opts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:4px 0 8px}
 .opts .w2{grid-column:1 / -1}
 .opts label{font-size:.74rem;color:var(--muted);display:block;margin:0 0 2px 4px}
 .opts input,.opts select{min-height:44px;padding:8px 10px}
+/* iPhone рисует поле даты по-своему и выпускает его за край: держим в границах колонки */
+.opts>div,.field{min-width:0}
+input[type="date"]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%}
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 10px}
 .pad button{min-height:54px;font-size:1.4rem;font-weight:600;background:var(--panel2)}
 .pick{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
@@ -134,7 +137,7 @@ body.noFab .fab{display:none}
 .tile.pale{opacity:.62;border-style:dashed}
 
 /* замок */
-.lock{position:fixed;inset:0;background:var(--bg);z-index:100;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.lock{position:fixed;inset:0;background:var(--bg);z-index:100;overflow-x:hidden;overflow-y:auto;overscroll-behavior:none;touch-action:pan-y;-webkit-overflow-scrolling:touch}
 .lock[hidden]{display:none}
 .lk{max-width:480px;margin:0 auto;padding:calc(28px + var(--safe-t)) 18px calc(30px + var(--safe-b))}
 .lkh{font-size:.95rem;color:var(--accent);font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px}

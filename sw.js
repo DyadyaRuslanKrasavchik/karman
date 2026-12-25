@@ -1,5 +1,5 @@
 /* Офлайн-кэш оболочки приложения «Карман». Только свои файлы, в сеть наружу не ходит. Версию менять при правке файлов. */
-const V='karman-shell-5';
+const V='karman-shell-6';
 const FILES=['./','index.html','app.css','app.js','vault.js','stats.js','manifest.webmanifest','icon.svg'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.indexOf('karman-shell-')===0&&k!==V).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});

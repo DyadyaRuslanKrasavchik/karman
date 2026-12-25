@@ -186,8 +186,8 @@ function toast(msg,btn,fn){
   if(btn)$('button',t).onclick=()=>{t.hidden=true;fn&&fn()};
   clearTimeout(toastT);toastT=setTimeout(()=>{t.hidden=true},btn?7000:3500);
 }
-function sheet(html,full){$('#toast').hidden=true;const sh=$('#sheet');sh.className='sheet'+(full?' full':'');sh.innerHTML='<div class="sc">'+html+'</div>';sh.hidden=false;document.body.classList.add('noFab')}
-function closeSheet(){const sh=$('#sheet');sh.hidden=true;sh.innerHTML='';document.body.classList.remove('noFab');adState=null;if(askResolve){const f=askResolve;askResolve=null;f(null)}}
+function sheet(html,full){stopHold();$('#toast').hidden=true;const sh=$('#sheet');sh.className='sheet'+(full?' full':'');sh.innerHTML='<div class="sc">'+html+'</div>';sh.hidden=false;document.body.classList.add('noFab')}
+function closeSheet(){stopHold();const sh=$('#sheet');sh.hidden=true;sh.innerHTML='';document.body.classList.remove('noFab');adState=null;if(askResolve){const f=askResolve;askResolve=null;f(null)}}
 
 /* масштаб двумя пальцами и двойным касанием отключён.
    Двойное касание гасим ТОЛЬКО на пустых местах: у кнопок, полей и ссылок масштаба и так нет (touch-action:manipulation),
@@ -210,8 +210,33 @@ document.addEventListener('pointerdown',ev=>{
   if(ev.pointerType==='mouse'&&ev.button!==0)return;
   clearTimeout(b.__pdT);b.__pd=1;b.__pid=ev.pointerId;b.classList.add('pr');
   keyPress(b.dataset.k);
+  if(b.dataset.k==='⌫')startHold(b,ev.pointerId);
 },{passive:true});
+/* стирание удержанием: касание стирает один знак сразу; через 450 мс знаки стираются сами по одному за 70 мс.
+   Таймер один на всё приложение (startHold сначала гасит прежний). Стоп: отпускание/отмена касания, уход пальца с кнопки,
+   сворачивание, замок, закрытие или перерисовка окна записи, пустая сумма. */
+let holdT1=0,holdT2=0,holdPid=null,holdBtn=null;
+function stopHold(){clearTimeout(holdT1);clearInterval(holdT2);holdT1=holdT2=0;holdPid=null;holdBtn=null}
+function holdTick(){
+  if(!adState||!holdBtn||!holdBtn.isConnected||!adState.digits){stopHold();return}
+  keyPress('⌫');
+  if(!adState.digits)stopHold();
+}
+function startHold(b,pid){
+  stopHold();holdPid=pid;holdBtn=b;
+  holdT1=setTimeout(()=>{holdT1=0;if(holdPid===null)return;holdTick();if(holdPid!==null)holdT2=setInterval(holdTick,70)},450);
+}
+document.addEventListener('pointermove',ev=>{       // палец ушёл за кнопку (касание держит захват, поэтому pointerleave не приходит)
+  if(holdPid===null||ev.pointerId!==holdPid)return;
+  const r=holdBtn&&holdBtn.getBoundingClientRect();
+  if(!r||ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)stopHold();
+},{passive:true});
+document.addEventListener('pointerleave',ev=>{if(holdPid!==null&&ev.target===holdBtn)stopHold()},true);
+document.addEventListener('contextmenu',ev=>{if(ev.target.closest&&ev.target.closest('.pad'))ev.preventDefault()});     // долгое нажатие: без меню и лупы
+document.addEventListener('selectstart',ev=>{if(ev.target.closest&&ev.target.closest('.pad'))ev.preventDefault()});
+window.addEventListener('blur',stopHold);
 function padRelease(ev){
+  if(holdPid!==null&&ev.pointerId===holdPid)stopHold();
   document.querySelectorAll('.pad button.pr').forEach(b=>{
     if(b.__pid!==ev.pointerId)return;
     b.classList.remove('pr');clearTimeout(b.__pdT);b.__pdT=setTimeout(()=>{b.__pd=0},600);    // click придёт сразу после отпускания; не пришёл — флаг сбрасывается
@@ -226,17 +251,12 @@ const views={};
 let view='home', month=curMonth();
 const ST={mode:'month',sm:null,sy:null,cat:null};   // состояние статистики
 function go(v){view=v;render()}
-/* заметные сообщения над экраном: испорченные данные при запуске; напоминание о копии (только главный экран) */
+/* заметное сообщение над экраном: испорченные данные при запуске (напоминание «Сохраните копию» убрано по просьбе владельца) */
 let bannerHidden=false;
-function daysSince(d){return Math.round((new Date(today()+'T00:00:00')-new Date(d+'T00:00:00'))/864e5)}
 function banners(){
   let h='';
   const saved=meta().brokenSaved||[],bk=brokenKeys(),unsaved=bk.filter(k=>!saved.includes(k));
   if(unsaved.length&&!bannerHidden)h+='<div class="banner err"><b>Данные не прочитались, копия сохранена.</b><div class="small">Приложение открылось пустым. Прежние данные лежат в памяти браузера (копий: '+unsaved.length+'). Сохраните их файлом.</div><div class="row" style="margin-top:8px"><button data-act="saveBroken">Сохранить копию файлом</button><button class="ghost" data-act="hideBanner">Скрыть</button></div></div>';
-  if(view==='home'&&S.records.length>0){
-    const lc=meta().lastCopy;
-    if(!lc||daysSince(lc)>=7)h+='<div class="banner"><b>Сохраните копию</b><div class="small">'+(lc?'Последняя копия — '+esc(fdate(lc))+' ('+daysSince(lc)+' дн. назад).':'Копию ещё ни разу не сохраняли.')+'</div><div class="row" style="margin-top:8px"><button class="primary" data-act="copy">Сохранить копию</button></div></div>';
-  }
   return h;
 }
 const fdate=d=>d.slice(8,10)+'.'+d.slice(5,7)+'.'+d.slice(0,4);
@@ -801,6 +821,7 @@ async function doUnlock(){
    Только если сохранение удалось; иначе — без перезагрузки. Свежая загрузка сама себя не перезагружает. */
 let lockedInBg=false;
 async function lockNow(reload){
+  stopHold();
   clearTimeout(lockTimer);
   try{await flush()}catch(e){}
   lockedInBg=document.visibilityState==='hidden';
@@ -828,8 +849,8 @@ function onShow(){
   if(hiddenAt&&Date.now()-hiddenAt>=LOCK_AFTER){hiddenAt=0;lockNow(true);return}
   hiddenAt=0;cover(false);
 }
-document.addEventListener('visibilitychange',()=>{document.hidden?onHide():onShow()});
-window.addEventListener('pagehide',onHide);
+document.addEventListener('visibilitychange',()=>{stopHold();document.hidden?onHide():onShow()});
+window.addEventListener('pagehide',()=>{stopHold();onHide()});
 window.addEventListener('pageshow',e=>{if(e.persisted)onShow()});
 
 /* ---------- проверка телефона (Настройки → «Проверка телефона»; доступна и до входа) ---------- */
