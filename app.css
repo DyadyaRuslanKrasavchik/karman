@@ -159,3 +159,11 @@ body.locked #view,body.locked #fab,body.locked #nav,body.locked #sheet{display:n
 #lock .big-verdict{margin:8px 0;padding:10px;font-size:1.05rem}
 #ckface h2{margin:10px 0 2px;font-size:.95rem}
 .ghostlbl{display:block;text-align:center;border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-height:48px;cursor:pointer;margin:8px 0}
+/* быстрый ввод: отклик на нажатие сразу, без задержки; на клавиатуре прокрутка и зум не нужны */
+.pad button{touch-action:none;transition:none}
+.pad button.pr,.pad button:active{filter:brightness(1.5);transform:scale(.96)}
+/* заставка входа */
+.lock.splashmode .lk{min-height:100%;display:flex}
+.splash{flex:1;min-height:calc(100vh - 70px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center}
+.splname{font-size:2rem;font-weight:800;color:var(--accent);letter-spacing:.04em}
+.spltxt{font-size:.95rem}

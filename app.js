@@ -133,11 +133,11 @@ async function migrateLegacy(){
 }
 let idx=null;
 /* сохранение: шифруется сразу, пишется последняя версия; ожидающие записи можно дождаться через flush() */
-const pendingSaves=new Set();
+const pendingSaves=new Set();let saveFailed=false;
 function save(){
   idx=null;
   if(!S||!Vault.isOpen())return;
-  const p=Vault.put('data',JSON.stringify(S)).catch(()=>toast('Не удалось сохранить: память браузера заполнена'));
+  const p=Vault.put('data',JSON.stringify(S)).catch(()=>{saveFailed=true;toast('Не удалось сохранить: память браузера заполнена')});
   pendingSaves.add(p);p.then(()=>pendingSaves.delete(p),()=>pendingSaves.delete(p));
 }
 const flush=()=>Promise.all(Array.from(pendingSaves));
@@ -189,12 +189,37 @@ function toast(msg,btn,fn){
 function sheet(html,full){$('#toast').hidden=true;const sh=$('#sheet');sh.className='sheet'+(full?' full':'');sh.innerHTML='<div class="sc">'+html+'</div>';sh.hidden=false;document.body.classList.add('noFab')}
 function closeSheet(){const sh=$('#sheet');sh.hidden=true;sh.innerHTML='';document.body.classList.remove('noFab');adState=null;if(askResolve){const f=askResolve;askResolve=null;f(null)}}
 
-/* масштаб двумя пальцами и двойным касанием отключён */
+/* масштаб двумя пальцами и двойным касанием отключён.
+   Двойное касание гасим ТОЛЬКО на пустых местах: у кнопок, полей и ссылок масштаба и так нет (touch-action:manipulation),
+   а гасить там touchend нельзя — iPhone теряет click у каждого быстрого нажатия (так пропадали цифры суммы). */
 ['gesturestart','gesturechange','gestureend'].forEach(e=>document.addEventListener(e,ev=>ev.preventDefault(),{passive:false}));
 let lastTouch=0;
-document.addEventListener('touchend',ev=>{const n=Date.now();if(n-lastTouch<350&&!/INPUT|SELECT|TEXTAREA/.test(ev.target.tagName))ev.preventDefault();lastTouch=n},{passive:false});
+document.addEventListener('touchend',ev=>{
+  const n=Date.now(),t=ev.target;
+  if(n-lastTouch<350&&!(t.closest&&t.closest('button,[data-act],[data-go],input,select,textarea,label,a,summary')))ev.preventDefault();
+  lastTouch=n;
+},{passive:false});
+document.addEventListener('touchstart',()=>{},{passive:true});           // чтобы :active (отклик на нажатие) работал и на iPhone
 document.addEventListener('touchmove',ev=>{if(ev.touches&&ev.touches.length>1)ev.preventDefault()},{passive:false});
 document.addEventListener('wheel',ev=>{if(ev.ctrlKey)ev.preventDefault()},{passive:false});
+/* цифровая клавиатура: цифра засчитывается сразу по касанию (pointerdown), следующий click от этого же касания не считается второй раз;
+   click без касания (клавиатура, VoiceOver) работает как раньше; каждый палец — свой pointerId, второй палец засчитывается до отпускания первого */
+function padKeyOf(ev){return ev.target&&ev.target.closest?ev.target.closest('.pad button[data-act="key"]'):null}
+document.addEventListener('pointerdown',ev=>{
+  const b=padKeyOf(ev);if(!b||!adState)return;
+  if(ev.pointerType==='mouse'&&ev.button!==0)return;
+  clearTimeout(b.__pdT);b.__pd=1;b.__pid=ev.pointerId;b.classList.add('pr');
+  keyPress(b.dataset.k);
+},{passive:true});
+function padRelease(ev){
+  document.querySelectorAll('.pad button.pr').forEach(b=>{
+    if(b.__pid!==ev.pointerId)return;
+    b.classList.remove('pr');clearTimeout(b.__pdT);b.__pdT=setTimeout(()=>{b.__pd=0},600);    // click придёт сразу после отпускания; не пришёл — флаг сбрасывается
+  });
+}
+document.addEventListener('pointerup',padRelease,{passive:true});
+document.addEventListener('pointercancel',padRelease,{passive:true});
+let ignoreUntil=0;       // после сохранения записи ещё 350 мс гасим клики: второе касание не должно попасть в то, что под закрывшимся окном
 
 /* ---------- экраны ---------- */
 const views={};
@@ -302,9 +327,9 @@ function updAmt(){
   const a=adState;if(!a)return;
   const n=+a.digits||0,el=$('#amt');
   el.textContent=n?fmt(n)+'\u00a0₸':'0\u00a0₸';el.classList.toggle('zero',!n);
-  $$('#pick button').forEach(b=>b.disabled=!n&&!a.edit);
-  const hint=$('#hint');if(hint)hint.textContent=n?(a.edit?'Выберите категорию и нажмите «Сохранить»':(a.kind==='перевод'?'Куда перевести — одним касанием':'Категория — одним касанием, и запись сохранится')):'Введите сумму';
-}
+  const st=(n>0)+'|'+a.kind+'|'+a.edit;                       // кнопки категорий и подсказку трогаем только когда это меняется, не на каждую цифру
+  if(a._st!==st){a._st=st;$$('#pick button').forEach(b=>b.disabled=!n&&!a.edit);
+    const hint=$('#hint');if(hint)hint.textContent=n?(a.edit?'Выберите категорию и нажмите «Сохранить»':(a.kind==='перевод'?'Куда перевести — одним касанием':'Категория — одним касанием, и запись сохранится')):'Введите сумму'}}
 function drawPick(){
   const a=adState,p=$('#pick');if(!p)return;
   let h='';
@@ -316,7 +341,7 @@ function drawPick(){
     for(const c of visCats(a.kind))h+='<button data-act="pick" data-id="'+esc(c.id)+'" class="'+(a.cat===c.id?'on':'')+'"><span class="dot" style="background:'+esc(c.color)+'"></span><span>'+esc(c.name)+'</span></button>';
     const cur=a.cat&&catById(a.cat);if(cur&&cur.hidden&&cur.kind===a.kind)h+='<button data-act="pick" data-id="'+esc(cur.id)+'" class="on"><span class="dot" style="background:'+esc(cur.color)+'"></span><span>'+esc(cur.name)+'</span></button>';
   }
-  p.innerHTML=h;updAmt();
+  p.innerHTML=h;a._st=null;updAmt();
 }
 function keyPress(k){
   const a=adState;if(!a)return;
@@ -325,7 +350,7 @@ function keyPress(k){
   updAmt();
 }
 function commit(){
-  const a=adState,n=+a.digits||0;
+  const a=adState;if(!a)return false;const n=+a.digits||0;
   if(!n||n>1e11){toast('Введите сумму');return false}
   if(!isDate(a.date))a.date=today();
   if(a.kind==='перевод'){if(!a.acc2||a.acc2===a.acc){toast('Выберите счёт, куда переводим');return false}}
@@ -333,7 +358,7 @@ function commit(){
   const rec={id:a.id||uid(),kind:a.kind,amount:n,cat:a.kind==='перевод'?'':a.cat,acc:a.acc,acc2:a.kind==='перевод'?a.acc2:'',date:a.date,note:(a.note||'').trim().slice(0,200)};
   const i=S.records.findIndex(r=>r.id===rec.id);
   if(i>=0)S.records[i]=rec;else S.records.push(rec);
-  save();
+  save();ignoreUntil=Date.now()+350;
   return rec;
 }
 function delRecord(id){
@@ -520,6 +545,8 @@ function saveAcc(){
 
 /* ---------- события ---------- */
 document.addEventListener('click',ev=>{
+  if(!S)return;                                                              // заперто: данных в памяти нет, делегированные кнопки приложения не работают
+  if(Date.now()<ignoreUntil&&!(ev.target.closest&&ev.target.closest('#toast')))return;     // второе касание сразу после сохранения не должно попасть в то, что под закрывшимся окном
   const g=ev.target.closest('[data-go]');if(g){view=g.dataset.go;render();return}
   const b=ev.target.closest('[data-act]');if(!b)return;
   const act=b.dataset.act,id=b.dataset.id;
@@ -530,17 +557,18 @@ document.addEventListener('click',ev=>{
     case 'mnext':month=mShift(month,1);render();break;
     case 'cat':ST.cat=b.dataset.name||(catById(id)?catById(id).name:null);ST.mode='month';ST.sm=month;ST.sy=month.slice(0,4);view='stats';render();break;
     case 'edit':{const r=S.records.find(x=>x.id===id);if(r)openAdd(r);break}
-    case 'kind':{const a=adState;if(a.kind!==b.dataset.k){a.kind=b.dataset.k;a.cat=null;a.acc2='';drawAdd()}break}
-    case 'key':keyPress(b.dataset.k);break;
+    case 'kind':{const a=adState;if(a&&a.kind!==b.dataset.k){a.kind=b.dataset.k;a.cat=null;a.acc2='';drawAdd()}break}
+    case 'key':if(b.__pd){b.__pd=0;break}keyPress(b.dataset.k);break;      // цифра уже засчитана по касанию (pointerdown) — этот click лишний
     case 'pick':{
+      if(!adState)break;
       const a=adState;
       if(a.kind==='перевод')a.acc2=id;else a.cat=id;
       if(a.edit){drawPick();break}
       const r=commit();
       if(r){const rid=r.id;closeSheet();if(r.date.slice(0,7)!==month&&view==='home')month=r.date.slice(0,7);render();toast('Сохранено: '+money(r.amount),'Вернуть',()=>{const i=S.records.findIndex(x=>x.id===rid);if(i>=0){S.records.splice(i,1);save();render()}})}
       break}
-    case 'save':{const r=commit();if(r){closeSheet();render();toast('Сохранено')}break}
-    case 'del':delRecord(adState.id);break;
+    case 'save':{if(!adState)break;const r=commit();if(r){closeSheet();render();toast('Сохранено')}break}
+    case 'del':if(adState)delRecord(adState.id);break;
     case 'newcat':openCat(null,b.dataset.k);break;
     case 'editcat':openCat(catById(id));break;
     case 'color':edState.color=b.dataset.c;$$('.palette button').forEach(x=>x.classList.toggle('on',x.dataset.c===edState.color));break;
@@ -582,8 +610,8 @@ const lockEl=$('#lock'),coverEl=$('#cover');
 let lockTimer=null,hiddenAt=0,pauseTimer=null;
 const LOCK_AFTER=60000;                                  // замок — через 60 секунд в фоне; заставка — сразу
 const fmtSec=s=>s>=60?Math.floor(s/60)+' мин'+(s%60?' '+s%60+' с':''):s+' с';
-function showLockLayer(html){lockEl.innerHTML='<div class="lk">'+html+'</div>';lockEl.hidden=false;document.body.classList.add('locked')}
-function hideLockLayer(){lockEl.hidden=true;lockEl.innerHTML='';document.body.classList.remove('locked');clearTimeout(pauseTimer)}
+function showLockLayer(html){lockEl.innerHTML='<div class="lk">'+html+'</div>';lockEl.hidden=false;lockEl.onclick=null;lockEl.classList.remove('splashmode');clearTimeout(splashT1);clearTimeout(splashT2);loginScreen=false;splashState='';document.body.classList.add('locked')}
+function hideLockLayer(){lockEl.hidden=true;lockEl.innerHTML='';lockEl.onclick=null;lockEl.classList.remove('splashmode');clearTimeout(splashT1);clearTimeout(splashT2);loginScreen=false;splashState='';document.body.classList.remove('locked');clearTimeout(pauseTimer)}
 const CODEFIELD='class="codefield" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"';
 function cover(on){coverEl.hidden=!on}
 
@@ -675,20 +703,83 @@ async function enableFaceUi(){
   return false;
 }
 
-function showLock(note){
-  const face=Vault.hasFace();
+/* ---------- вход: Face ID сам, без кнопки ----------
+   Запрос Face ID идёт сам: при запуске и при каждом возврате на экран замка, когда страница видна и в фокусе — один раз на показ.
+   Пока идёт запрос — спокойная заставка «Карман», меню с кодом только при отмене/отказе. Если телефон не дал запустить запрос без касания
+   (мгновенный отказ) — заставка просит коснуться экрана, касание в любом месте запускает Face ID. Окно Face ID само вызывает hide/blur/visibilitychange —
+   пока запрос идёт и 2,5 с после него эти события не запускают новый запрос (нет цикла). Во время паузы за неверные коды запрос не запускается. */
+let loginScreen=false,faceBusy=false,faceGrace=0,faceAutoDone=false,splashState='',faceReq=0,splashT1=0,splashT2=0;   // splashState: '' (меню) | 'wait' (заставка, идёт запрос) | 'touch' (ждём касания)
+const FACE_GRACE=2500,FACE_QUICK=900,FOCUS_WAIT=700,CODE_BTN_AFTER=4000;
+const faceAvailable=()=>Vault.hasFace()&&Vault.faceSupported();
+const canAutoFace=()=>loginScreen&&!Vault.isOpen()&&faceAvailable()&&!Vault.pauseLeft();
+const pageVisible=()=>document.visibilityState==='visible';
+const pageActive=()=>pageVisible()&&document.hasFocus();
+const faceSettled=()=>!faceBusy&&Date.now()>=faceGrace;
+function showLock(note,noAuto){
+  if(faceAvailable()&&!note&&!noAuto&&!Vault.pauseLeft()){loginScreen=true;faceAutoDone=false;showSplash('wait');autoFace();return}
+  showMenu(note);
+}
+function addCodeBtn(){
+  const sp=lockEl.querySelector('.splash');
+  if(!sp||$('#splcode'))return;
+  const b=document.createElement('button');b.className='ghost';b.id='splcode';b.textContent='Ввести код';sp.appendChild(b);
+}
+function showSplash(state){
+  showLockLayer('<div class="splash"><div class="splname">Карман</div>'+(state==='touch'?'<div class="small muted spltxt">Коснитесь экрана — откроется Face ID</div><button class="ghost" id="splcode">Ввести код</button>':'')+'</div>');
+  loginScreen=true;splashState=state;lockEl.classList.add('splashmode');
+  /* касание заставки запускает Face ID всегда, когда запрос не идёт; «Ввести код» — в меню */
+  lockEl.onclick=ev=>{
+    if(ev.target.id==='splcode'){showMenu();return}
+    if(!faceBusy&&!Vault.isOpen())runFace('touch');
+  };
+  /* тупиков нет: через 0,7 с запрос идёт и без фокуса (если страница видна); через 4 с на заставке всегда есть «Ввести код», даже если запрос завис */
+  if(state==='wait'){
+    splashT1=setTimeout(()=>{if(splashState==='wait'&&pageVisible()&&!faceBusy&&!faceAutoDone&&canAutoFace()){faceAutoDone=true;runFace('auto')}},FOCUS_WAIT);
+    splashT2=setTimeout(()=>{if(splashState==='wait'||splashState==='touch')addCodeBtn()},CODE_BTN_AFTER);
+  }
+}
+function showMenu(note){
+  const face=faceAvailable();
   showLockLayer('<div class="lkh">Карман</div><h1>Заперто</h1>'
     +(face?'<button class="primary big" id="lkface">Открыть по Face ID</button><div class="small muted" style="text-align:center;margin:10px 0">или введите запасной код</div>':'')
     +'<div class="field"><label>Запасной код</label><input type="text" id="c1" name="k1" '+CODEFIELD+'></div>'
     +'<div id="lkmsg" class="lkmsg'+(note?' bad':'')+'">'+esc(note||'')+'</div>'
     +'<button class="primary big" id="lkgo">Открыть</button>'
     +'<button class="ghost" id="lkcheck" style="width:100%;margin-top:12px">Проверка телефона</button>'+iconBtnHtml());
-  $('#lkgo').onclick=doUnlock;$('#lkcheck').onclick=()=>showCheck(()=>showLock());bindIconBtn(()=>showLock());
+  loginScreen=true;splashState='';
+  $('#lkgo').onclick=doUnlock;$('#lkcheck').onclick=()=>showCheck(()=>showLock(null,true));bindIconBtn(()=>showLock(null,true));
   $('#c1').onkeydown=e=>{if(e.key==='Enter')doUnlock()};
-  if(face)$('#lkface').onclick=()=>doFace(false);
+  if(face)$('#lkface').onclick=()=>runFace('button');
   tickPause();
-  if(face&&!note&&!document.hidden&&!Vault.pauseLeft())doFace(true);        // при запуске — сразу, если браузер позволит
 }
+async function autoFace(){
+  if(faceBusy||faceAutoDone||splashState!=='wait'||!canAutoFace()||!pageActive())return;   // нет фокуса — через 0,7 с запрос пойдёт сам (таймер заставки) или по возврату/фокусу
+  faceAutoDone=true;                                                                          // один раз на показ
+  await runFace('auto');
+}
+async function runFace(kind){
+  if(faceBusy||Vault.isOpen())return;
+  faceBusy=true;const my=++faceReq;
+  if(splashState!=='wait')showSplash('wait');
+  const t0=performance.now(),activated=!!(navigator.userActivation&&navigator.userActivation.isActive);
+  let r;
+  try{r=await Vault.unlockFace()}catch(e){r={ok:false,reason:'error'}}
+  faceBusy=false;faceGrace=Date.now()+FACE_GRACE;
+  if(r.ok){if(S)return;await afterUnlock(false);return}      // успех открывает приложение; если уже открыли кодом — не трогаем
+  /* поздний отказ зависшего запроса не стирает уже открытое меню/набранный код: реагируем, только если на экране всё ещё заставка этого запроса */
+  if(my!==faceReq||(splashState!=='wait'&&splashState!=='touch'))return;
+  const quick=performance.now()-t0<FACE_QUICK;
+  if(kind==='auto'&&!activated&&quick&&(r.reason==='cancel'||r.reason==='error')){showSplash('touch');return}   // без касания телефон не дал
+  const msg=r.reason==='no-prf'?'Face ID не дал ключ — войдите по коду.':r.reason==='cancel'?(kind==='auto'?'':'Face ID отменён. Можно ввести код.'):'Face ID не сработал — войдите по коду.';
+  showMenu(msg);
+}
+/* возврат/фокус на экран замка: один запрос на показ */
+function faceTrigger(){
+  if(!canAutoFace()||!faceSettled()||faceAutoDone)return;
+  if(splashState!=='wait')showSplash('wait');
+  autoFace();
+}
+window.addEventListener('focus',()=>{if(!Vault.isOpen()&&faceSettled())faceTrigger()});
 function tickPause(){
   clearTimeout(pauseTimer);
   const btn=$('#lkgo'),m=$('#lkmsg');if(!btn||!m)return;
@@ -706,27 +797,24 @@ async function doUnlock(){
   m.textContent='Неверный код.'+(r.fails?' Ошибок подряд: '+r.fails+'.':'');
   if(r.pause)tickPause();
 }
-async function doFace(silent){
-  const m=$('#lkmsg');
-  const r=await Vault.unlockFace();
-  if(r.ok){await afterUnlock(false);return}
-  if(!m)return;
-  if(r.reason==='cancel'){if(!silent){m.className='lkmsg bad';m.textContent='Face ID отменён. Можно ввести код.'}return}
-  m.className='lkmsg bad';
-  m.textContent=r.reason==='no-prf'?'Face ID не дал ключ — войдите по коду.':'Face ID не сработал — войдите по коду.';
-}
-async function lockNow(){
+/* замок. reload=true — после ухода в фон на ≥60 с: стираем состояние и один раз перезагружаем страницу, чтобы Face ID шёл как при запуске (без касания).
+   Только если сохранение удалось; иначе — без перезагрузки. Свежая загрузка сама себя не перезагружает. */
+let lockedInBg=false;
+async function lockNow(reload){
   clearTimeout(lockTimer);
   try{await flush()}catch(e){}
+  lockedInBg=document.visibilityState==='hidden';
   Vault.lock();S=null;idx=null;adState=null;edState=null;
   ST.sm=null;ST.sy=null;ST.cat=null;ST.mode='month';bannerHidden=false;
   if(askResolve){const f=askResolve;askResolve=null;f(null)}
   $('#view').innerHTML='';const sh=$('#sheet');sh.hidden=true;sh.innerHTML='';$('#toast').hidden=true;document.body.classList.remove('noFab');
-  cover(false);showLock();
+  cover(false);
+  if(reload===true&&!saveFailed){location.reload();return}
+  showLock();
 }
 /* уход в фон: заставка сразу, замок через 60 секунд; возврат раньше — всё на месте, в том числе недописанная запись в «+» */
 function onHide(){
-  if(!Vault.isOpen()){return}
+  if(!Vault.isOpen()){if(faceSettled())faceAutoDone=false;return}      // замок: следующий возврат — новый показ
   if(!hiddenAt)hiddenAt=Date.now();
   cover(true);
   flush();
@@ -734,7 +822,10 @@ function onHide(){
 }
 function onShow(){
   clearTimeout(lockTimer);
-  if(Vault.isOpen()&&hiddenAt&&Date.now()-hiddenAt>=LOCK_AFTER){hiddenAt=0;lockNow();return}
+  if(!Vault.isOpen()){
+    if(lockedInBg&&!saveFailed){lockedInBg=false;clearTimeout(splashT1);clearTimeout(splashT2);faceAutoDone=true;location.reload();return}      // замок сработал в фоне: одна перезагрузка, дальше как при запуске
+    if(faceSettled())faceTrigger();return}                                       // возврат на экран замка
+  if(hiddenAt&&Date.now()-hiddenAt>=LOCK_AFTER){hiddenAt=0;lockNow(true);return}
   hiddenAt=0;cover(false);
 }
 document.addEventListener('visibilitychange',()=>{document.hidden?onHide():onShow()});
@@ -773,7 +864,7 @@ async function showCheck(back){
 }
 
 /* общий доступ для stats.js */
-const App=window.App={flush,lockNow,catNames:kind=>{const s=new Set();index().forEach(o=>{Object.keys(kind==='расход'?o.exp:o.inc).forEach(k=>s.add(k))});return Array.from(s)},S:()=>S,views,ST,fmt,money,esc,mLabel,mShift,MON3,mSum,allMonths,visCats,catById,curMonth,go,render,toast,isMonth,get month(){return month}};
+const App=window.App={catNames:kind=>{const s=new Set();index().forEach(o=>{Object.keys(kind==='расход'?o.exp:o.inc).forEach(k=>s.add(k))});return Array.from(s)},S:()=>S,views,ST,fmt,money,esc,mLabel,mShift,MON3,mSum,allMonths,visCats,catById,curMonth,go,render,toast,isMonth,get month(){return month}};
 
 if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)&&!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)){
   navigator.serviceWorker.register('sw.js').catch(()=>{});
