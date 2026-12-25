@@ -186,8 +186,8 @@ function toast(msg,btn,fn){
   if(btn)$('button',t).onclick=()=>{t.hidden=true;fn&&fn()};
   clearTimeout(toastT);toastT=setTimeout(()=>{t.hidden=true},btn?7000:3500);
 }
-function sheet(html,full){stopHold();$('#toast').hidden=true;const sh=$('#sheet');sh.className='sheet'+(full?' full':'');sh.innerHTML='<div class="sc">'+html+'</div>';sh.hidden=false;document.body.classList.add('noFab')}
-function closeSheet(){stopHold();const sh=$('#sheet');sh.hidden=true;sh.innerHTML='';document.body.classList.remove('noFab');adState=null;if(askResolve){const f=askResolve;askResolve=null;f(null)}}
+function sheet(html,full){stopHold();Vault.abortChange();$('#toast').hidden=true;const sh=$('#sheet');sh.className='sheet'+(full?' full':'');sh.innerHTML='<div class="sc">'+html+'</div>';sh.hidden=false;document.body.classList.add('noFab')}
+function closeSheet(){stopHold();Vault.abortChange();const sh=$('#sheet');sh.hidden=true;sh.innerHTML='';document.body.classList.remove('noFab');adState=null;if(askResolve){const f=askResolve;askResolve=null;f(null)}}
 
 /* масштаб двумя пальцами и двойным касанием отключён.
    Двойное касание гасим ТОЛЬКО на пустых местах: у кнопок, полей и ссылок масштаба и так нет (touch-action:manipulation),
@@ -495,6 +495,7 @@ views.settings=function(){
   d+='<h2>Безопасность</h2><div class="card"><div class="small muted" style="margin-bottom:10px">Все данные в памяти телефона зашифрованы. Вход: '+(Vault.hasFace()?'Face ID и запасной код.':'запасной код.')+' Через минуту в фоне приложение закрывается само.</div>'
     +'<div class="row" style="flex-direction:column;align-items:stretch">'
     +(Vault.faceSupported()?(Vault.hasFace()?'<button data-act="faceOff">Выключить Face ID</button>':'<button class="primary" data-act="faceOn">Включить Face ID</button>'):'<div class="small muted">Face ID здесь недоступен (нужен защищённый сайт, https).</div>')
+    +'<button data-act="chcode">Сменить код</button>'
     +'<button data-act="lockNow">Заблокировать сейчас</button><button class="ghost" data-act="checkPhone">Проверка телефона</button></div></div>';
   d+='<h2>Данные</h2><div class="card">';
   const hi=S.histInfo,lc=meta().lastCopy;
@@ -606,6 +607,7 @@ document.addEventListener('click',ev=>{
     case 'saveBroken':saveBroken();break;
     case 'faceOn':enableFaceUi().then(()=>render());break;
     case 'faceOff':Vault.disableFace();toast('Face ID выключен');render();break;
+    case 'chcode':openChangeCode();break;
     case 'lockNow':lockNow();break;
     case 'checkPhone':showCheck(()=>{hideLockLayer();render()});break;
     case 'hideBanner':bannerHidden=true;render();break;
@@ -721,6 +723,55 @@ async function enableFaceUi(){
   const t=(FACE_MSG[r.reason]||FACE_MSG.error)+(r.detail?' ('+r.detail+')':'');
   if(m){m.className='lkmsg bad';m.textContent=t}else toast(t);
   return false;
+}
+
+/* ---------- смена запасного кода (Настройки → Безопасность) ----------
+   Сначала проверка полей, потом подтверждение (лицо или нынешний код при выключенном Face ID), потом смена обёртки в Vault.changeCode.
+   Закрытие окна, замок, другое окно — прерывают смену до записи. Коды нигде не сохраняются и не выводятся; поля очищаются. */
+const CH_MSG={cancel:'Face ID отменён. Код не изменён, старый работает.',face:'Лицо не подтвердилось. Код не изменён, старый работает.',
+  'no-prf':'Face ID не дал ключ. Код не изменён, старый работает.',unsupported:'Face ID здесь недоступен. Код не изменён.',
+  storage:'В памяти телефона не хватило места. Код не изменён, старый работает.',aborted:'Смена прервана. Код не изменён, старый работает.',
+  locked:'Приложение заперто. Код не изменён.',changed:'Данные замка изменились (другое окно?). Код не изменён, повторите.',
+  busy:'Предыдущая попытка ещё идёт. Подождите и повторите.',short:'Новый код — не меньше 8 знаков.'};
+function openChangeCode(){
+  const face=Vault.hasFace();
+  sheet('<div class="sh-top"><button class="x" data-act="close" aria-label="Закрыть">✕</button><div style="flex:1;font-weight:700">Сменить код</div></div>'
+    +'<p class="small muted">Старый код перестанет открывать приложение. Запишите новый.</p>'
+    +(face?'':'<div class="field"><label>Нынешний код</label><input type="text" id="chold" name="k0" '+CODEFIELD+'></div>')
+    +'<div class="field"><label>Новый код (не меньше 8 знаков)</label><input type="text" id="chnew" name="k1" '+CODEFIELD+'></div>'
+    +'<div class="field"><label>Новый код ещё раз</label><input type="text" id="chnew2" name="k2" '+CODEFIELD+'></div>'
+    +'<div id="chmsg" class="lkmsg"></div>'
+    +'<div class="row"><button class="primary" id="chgo">'+(face?'Подтвердить лицом':'Сменить код')+'</button></div>',false);
+  $('#chgo').onclick=doChangeCode;
+}
+async function doChangeCode(){
+  const o=$('#chold'),n1=$('#chnew'),n2=$('#chnew2'),m=$('#chmsg'),btn=$('#chgo');
+  if(!n1||!n2||!m||!btn||btn.disabled)return;                              // двойное нажатие — один запрос
+  const face=Vault.hasFace();let oldc=o?o.value:'',a=n1.value,b=n2.value;
+  const bad=t=>{m.className='lkmsg bad';m.textContent=t};
+  if(!face&&!oldc){bad('Введите нынешний код.');return}
+  if(a.length<8){bad('Новый код — не меньше 8 знаков.');return}
+  if(a!==b){bad('Новые коды не совпадают.');return}
+  if(!face&&a===oldc){bad('Новый код совпадает с нынешним.');return}
+  btn.disabled=true;m.className='lkmsg muted';m.textContent=face?'Подтвердите Face ID…':'Проверяю код…';
+  let r;
+  try{r=await Vault.changeCode(a,face?{face:true}:{code:oldc})}catch(e){r={ok:false,reason:'error'}}
+  a=b=oldc='';
+  if(!m.isConnected)return;                                                // окно закрыто: смена уже прервана, ничего не показываем
+  if(r.ok){
+    n1.value=n2.value='';if(o)o.value='';
+    sheet('<div class="sh-top"><div style="flex:1;font-weight:700">Код изменён</div></div>'
+      +'<p>Сохраните новую копию: прежние копии открываются только прежним кодом.</p>'
+      +'<div class="row"><button class="primary" data-act="copy">Сохранить копию</button><button class="ghost" data-act="close">Готово</button></div>',false);
+    if(view==='settings')render();
+    return;
+  }
+  btn.disabled=false;
+  let t;
+  if(r.reason==='code'){t=r.pause?'Слишком много ошибок. Подождите '+fmtSec(r.pause)+'. Данные не стёрты.':'Нынешний код неверный. Код не изменён.'}
+  else if(r.reason==='pause')t='Слишком много ошибок. Подождите '+fmtSec(r.pause)+'. Данные не стёрты.';
+  else t=CH_MSG[r.reason]||'Не получилось. Код не изменён, старый работает.';
+  bad(t);
 }
 
 /* ---------- вход: Face ID сам, без кнопки ----------

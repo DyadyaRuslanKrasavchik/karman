@@ -66,7 +66,7 @@ async function unlockCode(code){
     return{ok:false,fails,pause:fails>=5?delaySec(fails):0};
   }
 }
-function lock(){dataKey=null;for(const k in seq)delete seq[k];for(const k in written)delete written[k]}
+function lock(){abortChange();dataKey=null;for(const k in seq)delete seq[k];for(const k in written)delete written[k]}
 
 /* ---------- Face ID ---------- */
 const faceSupported=()=>!!(window.PublicKeyCredential&&navigator.credentials&&window.isSecureContext);
@@ -122,6 +122,59 @@ async function unlockFace(){
     dataKey=await unwrap(m.face.wrap,await faceKey(s));
     return{ok:true};
   }catch(e){return{ok:false,reason:cancelled(e)?'cancel':'error',detail:String(e&&e.name||e)}}
+}
+
+/* ---------- смена запасного кода ----------
+   Ключ данных не меняется и данные не перешифровываются: меняется только его обёртка под кодом (новая соль, новая обёртка).
+   Формат хранилища и копий тот же (v:2). Порядок: 1) свежее подтверждение (лицо или нынешний код), 2) новая обёртка, проверенная
+   обратным раскрытием новым кодом, 3) ОДНА запись служебных данных в самом конце. Любой сбой до записи — прежние служебные данные не тронуты.
+   Подтверждение: Face ID включён → запрос лица (раскрытый ключ сверяется с ключом данных); выключен → нужен нынешний код (ошибки идут
+   в общий счётчик и паузу). Коды нигде не сохраняются. {ok:true} | {ok:false,reason,...} */
+let chg=null;
+function abortChange(){if(chg)chg.aborted=true}
+async function sameKey(a,b){const t=rnd(16),iv=rnd(12);const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},a,t);return same(await crypto.subtle.decrypt({name:'AES-GCM',iv},b,ct),t)}
+async function changeCode(newCode,proof){
+  const k=dataKey;if(!k)return{ok:false,reason:'locked'};
+  if(chg)return{ok:false,reason:'busy'};
+  if(typeof newCode!=='string'||newCode.length<8)return{ok:false,reason:'short'};
+  const tok=chg={aborted:false};
+  try{
+    const raw0=localStorage.getItem(META);
+    let m=getMeta();if(!m||!m.kdf||!m.code)return{ok:false,reason:'error'};
+    if(m.face){                                                              // 1а. подтверждение лицом
+      if(!proof||proof.face!==true)return{ok:false,reason:'need-face'};
+      if(!faceSupported())return{ok:false,reason:'unsupported'};
+      let dk2;
+      try{
+        const s=await getSecret(unb64(m.face.cred),unb64(m.face.prfSalt));
+        if(!s)return{ok:false,reason:'no-prf'};
+        dk2=await unwrap(m.face.wrap,await faceKey(s));
+      }catch(e){return{ok:false,reason:cancelled(e)?'cancel':'face',detail:String(e&&e.name||e)}}
+      if(!await sameKey(k,dk2))return{ok:false,reason:'face'};
+    }else{                                                                   // 1б. подтверждение нынешним кодом
+      if(!proof||typeof proof.code!=='string'||!proof.code)return{ok:false,reason:'need-code'};
+      const left=pauseLeft();if(left)return{ok:false,reason:'pause',pause:left,fails:m.fails||0};
+      let dk2;
+      try{dk2=await unwrap(m.code,await codeKey(proof.code,unb64(m.kdf.salt),m.kdf.iter))}
+      catch(e){
+        m=getMeta()||m;const fails=(m.fails||0)+1;m.fails=fails;m.until=fails>=5?Date.now()+delaySec(fails)*1000:0;
+        try{setMeta(m)}catch(e2){}
+        return{ok:false,reason:'code',fails,pause:fails>=5?delaySec(fails):0};
+      }
+      if(!await sameKey(k,dk2))return{ok:false,reason:'code'};
+    }
+    if(tok.aborted||dataKey!==k)return{ok:false,reason:'aborted'};
+    const salt=rnd(16),w=await wrap(k,await codeKey(newCode,salt,ITER));      // 2. новая обёртка
+    const back=await unwrap(w,await codeKey(newCode,unb64(b64(salt)),ITER)); // раскрыть её новым кодом так же, как при входе
+    if(!await sameKey(k,back))return{ok:false,reason:'error'};
+    if(tok.aborted||dataKey!==k)return{ok:false,reason:'aborted'};            // 3. одна запись в самом конце (без await между проверкой и записью)
+    const cur=localStorage.getItem(META);if(cur!==raw0)return{ok:false,reason:'changed'};
+    const nm=JSON.parse(cur);nm.kdf={salt:b64(salt),iter:ITER};nm.code=w;nm.fails=0;nm.until=0;     // face и остальное не трогаем
+    try{localStorage.setItem(META,JSON.stringify(nm))}
+    catch(e){try{if(localStorage.getItem(META)!==raw0)localStorage.setItem(META,raw0)}catch(e2){}return{ok:false,reason:'storage'}}
+    return{ok:true};
+  }catch(e){return{ok:false,reason:'error',detail:String(e&&e.name||e)}}
+  finally{if(chg===tok)chg=null}
 }
 
 /* ---------- зашифрованные записи в localStorage ---------- */
@@ -198,6 +251,6 @@ async function faceTest(){
   return r;
 }
 
-window.Vault={hasMeta,isOpen,hasFace,pauseLeft,setup,unlockCode,unlockFace,lock,enableFace,disableFace,faceSupported,
+window.Vault={hasMeta,isOpen,hasFace,pauseLeft,setup,unlockCode,unlockFace,lock,enableFace,disableFace,changeCode,abortChange,faceSupported,
   put,get,has,remove,keys,rawBlob,putRawBlob,sealCopy,openCopy,metaForFile,diag,faceTest,ITER};
 })();
