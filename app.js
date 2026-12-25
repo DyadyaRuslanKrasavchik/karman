@@ -265,8 +265,8 @@ function render(){
   $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.go===view));
   document.body.classList.toggle('noFab',view==='settings'&&false);
   const f=views[view];$('#view').innerHTML=banners()+(f?f():'');
-  if(window.App&&App.afterRender)App.afterRender(view);
-  window.scrollTo(0,0);
+  const kept=window.App&&App.afterRender?App.afterRender(view):false;     // true — экран сам вернул страницу на прежнее место (Статистика: нажатие на столбик)
+  if(!kept)window.scrollTo(0,0);
 }
 const recSort=(a,b)=>a.date<b.date?1:a.date>b.date?-1:(a.id<b.id?1:-1);
 

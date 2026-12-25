@@ -104,6 +104,8 @@ input[type="date"]{-webkit-appearance:none;appearance:none;display:block;min-wid
 .bar.cur .b{background:#9af0d3}
 .bar.nodata .b{background:repeating-linear-gradient(45deg,#26332f,#26332f 3px,#1b2522 3px,#1b2522 6px);min-height:10px}
 .chart.wide .bar{flex:1 0 40px;min-width:40px}
+.chart.scroll,.chart.ysc{touch-action:pan-x pan-y;overscroll-behavior-x:contain}
+.chart.scroll .bar{flex:0 0 34px;min-width:34px}
 .bar .v{position:absolute;top:-18px;font-size:.66rem;color:var(--muted);white-space:nowrap}
 .bar .m{font-size:.66rem;color:var(--muted);margin-top:3px;white-space:nowrap}
 .share{margin:8px 0}
